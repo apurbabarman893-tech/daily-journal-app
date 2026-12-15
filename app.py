@@ -175,8 +175,8 @@ if st.session_state.user is None:
                         st.error("Login failed.")
 
               except Exception as error:
-    st.error("Login Failed!")
-    st.code(str(error))
+                     st.error("Login Failed!")
+                      st.code(str(error))
 
     with signup_tab:
 
