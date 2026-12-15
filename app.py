@@ -1,6 +1,8 @@
 import streamlit as st
 from supabase import create_client
 
+from datetime import date, datetime
+
 from auth import register_user, login_user, logout_user
 
 from database import (
@@ -12,608 +14,718 @@ from database import (
 
 from gemini_ai import ask_gemini
 
-from datetime import date, datetime
 
-# -----------------------------------
+# ==========================================
 # PAGE CONFIGURATION
-# -----------------------------------
+# ==========================================
 
 st.set_page_config(
-    page_title="Daily Journal",
+    page_title="Daily Journal AI",
     page_icon="📔",
     layout="wide"
 )
 
 
-# -----------------------------------
-# CUSTOM DESIGN
-# -----------------------------------
-
-if "dark_mode" not in st.session_state:
-    st.session_state.dark_mode = True
-
-if st.session_state.dark_mode:
-    st.markdown("""
-    <style>
-    .stApp {
-        background-color: #101827;
-        color: #f8fafc;
-    }
-    [data-testid="stSidebar"] {
-        background-color: #172235;
-    }
-    [data-testid="stMetric"] {
-        background-color: #1e293b;
-        padding: 15px;
-        border-radius: 12px;
-    }
-    </style>
-    """, unsafe_allow_html=True)
-else:
-    st.markdown("""
-    <style>
-    .stApp {
-        background-color: #f5f7fb;
-        color: #172033;
-    }
-    [data-testid="stSidebar"] {
-        background-color: #e9eef7;
-    }
-    [data-testid="stMetric"] {
-        background-color: white;
-        padding: 15px;
-        border-radius: 12px;
-    }
-    </style>
-    """, unsafe_allow_html=True)
-
-
-# -----------------------------------
+# ==========================================
 # SESSION STATE
-# -----------------------------------
-
-if "client" not in st.session_state:
-    st.session_state.client = None
+# ==========================================
 
 if "user" not in st.session_state:
     st.session_state.user = None
 
+if "supabase" not in st.session_state:
+    st.session_state.supabase = None
 
-# -----------------------------------
+if "dark_mode" not in st.session_state:
+    st.session_state.dark_mode = True
+
+
+# ==========================================
+# THEME SETTINGS
+# ==========================================
+
+if st.session_state.dark_mode:
+    background = "#101827"
+    card_background = "#1e293b"
+    text_color = "#f1f5f9"
+    input_background = "#334155"
+else:
+    background = "#f8fafc"
+    card_background = "#ffffff"
+    text_color = "#1e293b"
+    input_background = "#f1f5f9"
+
+
+st.markdown(
+    f"""
+    <style>
+    .stApp {{
+        background-color: {background};
+        color: {text_color};
+    }}
+
+    [data-testid="stSidebar"] {{
+        background-color: {card_background};
+    }}
+
+    h1, h2, h3, p, label {{
+        color: {text_color};
+    }}
+
+    div[data-testid="stMetric"] {{
+        background-color: {card_background};
+        padding: 18px;
+        border-radius: 12px;
+    }}
+
+    div[data-testid="stForm"] {{
+        background-color: {card_background};
+        padding: 18px;
+        border-radius: 12px;
+    }}
+
+    .stTextInput input,
+    .stTextArea textarea,
+    .stSelectbox div[data-baseweb="select"] {{
+        background-color: {input_background};
+    }}
+
+    </style>
+    """,
+    unsafe_allow_html=True
+)
+
+
+# ==========================================
 # SUPABASE CONNECTION
-# -----------------------------------
+# ==========================================
 
-def create_supabase_client(url, key):
-    return create_client(url, key)
+def create_supabase_client():
+
+    supabase_url = st.secrets.get("SUPABASE_URL", "")
+    supabase_key = st.secrets.get("SUPABASE_ANON_KEY", "")
+
+    if not supabase_url or not supabase_key:
+        raise ValueError(
+            "Supabase URL অথবা Supabase Anon/Publishable Key পাওয়া যায়নি।"
+        )
+
+    return create_client(supabase_url, supabase_key)
 
 
 try:
-    supabase_url = st.secrets["SUPABASE_URL"]
-    supabase_key = st.secrets["SUPABASE_ANON_KEY"]
+    if st.session_state.supabase is None:
+        st.session_state.supabase = create_supabase_client()
 
-    if st.session_state.client is None:
-        st.session_state.client = create_supabase_client(
-            supabase_url,
-            supabase_key
-        )
-
-except Exception:
-    st.error("Supabase connection is not configured.")
+except Exception as error:
+    st.error("Supabase Connection Error")
+    st.code(str(error))
     st.info(
-        "Please add SUPABASE_URL and SUPABASE_ANON_KEY "
-        "in Streamlit App Secrets."
+        "Streamlit Cloud-এর Settings > Secrets-এ "
+        "SUPABASE_URL এবং SUPABASE_ANON_KEY পরীক্ষা করো।"
     )
     st.stop()
 
 
-client = st.session_state.client
+client = st.session_state.supabase
 
 
-# -----------------------------------
-# HEADER
-# -----------------------------------
+# ==========================================
+# HELPER FUNCTIONS
+# ==========================================
 
-st.title("📔 Daily Journal")
-st.caption("Your personal space to write, reflect and grow.")
+def get_user_value(user, key):
 
-st.divider()
+    if user is None:
+        return None
+
+    if isinstance(user, dict):
+        return user.get(key)
+
+    return getattr(user, key, None)
 
 
-# -----------------------------------
+def show_error(error):
+
+    st.error("কোনো সমস্যা হয়েছে।")
+    st.code(str(error))
+
+
+# ==========================================
+# SIDEBAR
+# ==========================================
+
+with st.sidebar:
+
+    st.title("📔 Daily Journal AI")
+
+    st.write("তোমার প্রতিদিনের অনুভূতি ও অভিজ্ঞতা লিখে রাখো।")
+
+    st.divider()
+
+    if st.button("🌙 / ☀️ Theme Change", use_container_width=True):
+
+        st.session_state.dark_mode = not st.session_state.dark_mode
+        st.rerun()
+
+    st.divider()
+
+    if st.session_state.user is not None:
+
+        st.success(
+            "Logged in: " +
+            str(st.session_state.user.get("email", "User"))
+        )
+
+        if st.button("🚪 Logout", use_container_width=True):
+
+            try:
+                logout_user(client)
+            except Exception:
+                pass
+
+            st.session_state.user = None
+            st.rerun()
+
+
+# ==========================================
 # LOGIN AND REGISTRATION
-# -----------------------------------
+# ==========================================
 
 if st.session_state.user is None:
 
-    login_tab, signup_tab = st.tabs([
-        "🔐 Login",
-        "📝 Create Account"
-    ])
+    st.title("📔 Daily Journal AI")
+    st.subheader("Welcome! তোমার ব্যক্তিগত Journal-এ প্রবেশ করো।")
+
+    login_tab, register_tab = st.tabs(
+        ["🔐 Login", "📝 Create Account"]
+    )
+
+    # --------------------------------------
+    # LOGIN
+    # --------------------------------------
 
     with login_tab:
 
-        st.subheader("Welcome Back")
+        st.subheader("Login to Your Account")
 
         with st.form("login_form"):
 
-            email = st.text_input("Email Address")
-
-            password = st.text_input(
-                "Password",
-                type="password"
+            login_email = st.text_input(
+                "Email Address",
+                placeholder="Enter your email"
             )
 
-            login_button = st.form_submit_button(
+            login_password = st.text_input(
+                "Password",
+                type="password",
+                placeholder="Enter your password"
+            )
+
+            login_submit = st.form_submit_button(
                 "Login",
                 use_container_width=True
             )
 
-        if login_button:
+        if login_submit:
 
-            if not email or not password:
-                st.warning("Please enter your email and password.")
+            if not login_email or not login_password:
+
+                st.warning("Email এবং Password দুটোই লিখতে হবে।")
 
             else:
+
                 try:
+
                     response = login_user(
                         client,
-                        email.strip(),
-                        password
+                        login_email,
+                        login_password
                     )
 
-                    if response.user:
+                    user = get_user_value(response, "user")
 
-                        st.session_state.user = {
-                            "id": response.user.id,
-                            "email": response.user.email
-                        }
+                    if user is None:
+                        raise ValueError(
+                            "Login সফল হয়নি। Email confirmation এবং "
+                            "Supabase Auth settings পরীক্ষা করো।"
+                        )
 
-                        st.success("Login successful!")
-                        st.rerun()
+                    user_id = get_user_value(user, "id")
 
-                    else:
-                        st.error("Login failed.")
+                    if not user_id:
+                        raise ValueError("User ID পাওয়া যায়নি।")
 
-              except Exception as error:
-                     st.error("Login Failed!")
-                      st.code(str(error))
+                    st.session_state.user = {
+                        "id": str(user_id),
+                        "email": login_email.strip()
+                    }
 
-    with signup_tab:
+                    st.success("Login Successful!")
+                    st.rerun()
 
-        st.subheader("Create Your Personal Account")
+                except Exception as error:
 
-        with st.form("signup_form"):
+                    show_error(error)
 
-            new_email = st.text_input("Email Address")
+    # --------------------------------------
+    # REGISTRATION
+    # --------------------------------------
 
-            new_password = st.text_input(
+    with register_tab:
+
+        st.subheader("Create a New Account")
+
+        with st.form("register_form"):
+
+            register_email = st.text_input(
+                "Email Address",
+                placeholder="Enter your email",
+                key="register_email"
+            )
+
+            register_password = st.text_input(
                 "Create Password",
-                type="password"
+                type="password",
+                placeholder="Minimum 6 characters",
+                key="register_password"
             )
 
             confirm_password = st.text_input(
                 "Confirm Password",
-                type="password"
+                type="password",
+                placeholder="Enter password again"
             )
 
-            signup_button = st.form_submit_button(
+            register_submit = st.form_submit_button(
                 "Create Account",
                 use_container_width=True
             )
 
-        if signup_button:
+        if register_submit:
 
-            if not new_email or not new_password:
-                st.warning("Please fill in all fields.")
+            if not register_email or not register_password:
 
-            elif new_password != confirm_password:
-                st.error("Passwords do not match.")
+                st.warning("সব তথ্য পূরণ করো।")
 
-            elif len(new_password) < 8:
-                st.error("Password must be at least 8 characters.")
+            elif register_password != confirm_password:
+
+                st.error("দুটি Password এক নয়।")
+
+            elif len(register_password) < 6:
+
+                st.error("Password কমপক্ষে 6 অক্ষরের হতে হবে।")
 
             else:
 
                 try:
+
                     response = register_user(
                         client,
-                        new_email.strip(),
-                        new_password
+                        register_email,
+                        register_password
                     )
 
-                    if response.session and response.user:
+                    session = get_user_value(response, "session")
+
+                    if session is not None:
+
+                        user = get_user_value(response, "user")
+
+                        if user is None:
+                            raise ValueError("User information পাওয়া যায়নি।")
 
                         st.session_state.user = {
-                            "id": response.user.id,
-                            "email": response.user.email
+                            "id": str(get_user_value(user, "id")),
+                            "email": register_email.strip()
                         }
 
-                        st.success("Account created successfully!")
+                        st.success("Account তৈরি হয়েছে!")
                         st.rerun()
 
                     else:
+
                         st.success(
-                            "Account created! Please verify your "
-                            "email if email confirmation is enabled, "
-                            "then login."
+                            "Account তৈরি হয়েছে। তোমার Email-এ "
+                            "Confirmation Link পাঠানো হয়ে থাকলে সেটি Verify করো।"
                         )
 
-                except Exception:
-                    st.error(
-                        "Registration failed. "
-                        "Check your email or try another email."
-                    )
+                except Exception as error:
+
+                    show_error(error)
 
     st.stop()
 
 
-# -----------------------------------
-# LOGGED-IN USER
-# -----------------------------------
+# ==========================================
+# LOGGED-IN USER DASHBOARD
+# ==========================================
 
-user = st.session_state.user
-user_id = user["id"]
+user_id = st.session_state.user["id"]
 
+st.title("📔 My Daily Journal")
 
-# -----------------------------------
-# SIDEBAR
-# -----------------------------------
-
-with st.sidebar:
-
-    st.title("📔 My Journal")
-
-    st.write("Logged in as:")
-    st.caption(user["email"])
-
-    st.divider()
-
-    st.subheader("Appearance")
-
-    st.session_state.dark_mode = st.toggle(
-        "Dark Mode",
-        value=st.session_state.dark_mode
-    )
-
-    if st.button("Apply Theme", use_container_width=True):
-        st.rerun()
-
-    st.divider()
-
-    if st.button(
-        "🚪 Logout",
-        use_container_width=True
-    ):
-
-        try:
-            logout_user(client)
-        except Exception:
-            pass
-
-        st.session_state.user = None
-        st.rerun()
+st.write(
+    "তোমার প্রতিদিনের গল্প, অনুভূতি এবং স্মৃতি এখানে সংরক্ষণ করো।"
+)
 
 
-# -----------------------------------
+# ==========================================
 # LOAD JOURNAL ENTRIES
-# -----------------------------------
+# ==========================================
 
 try:
+
     entries = get_entries(client, user_id)
 
-except Exception:
-    st.error("Could not load your journal entries.")
+except Exception as error:
+
+    show_error(error)
     st.stop()
 
 
-# -----------------------------------
-# DASHBOARD
-# -----------------------------------
+# ==========================================
+# DASHBOARD STATISTICS
+# ==========================================
 
-st.header("Hello! 👋")
-st.write("Welcome to your personal journal dashboard.")
-
-today = date.today()
+total_entries = len(entries)
 
 today_entries = [
     entry for entry in entries
-    if entry["entry_date"] == str(today)
+    if str(entry.get("entry_date", "")) == str(date.today())
 ]
+
+mood_count = {}
+
+for entry in entries:
+
+    mood = entry.get("mood", "Unknown")
+
+    mood_count[mood] = mood_count.get(mood, 0) + 1
+
 
 col1, col2, col3 = st.columns(3)
 
 with col1:
-    st.metric("Total Entries", len(entries))
+    st.metric("📚 Total Journals", total_entries)
 
 with col2:
-    st.metric("Today's Entries", len(today_entries))
+    st.metric("📅 Today's Journals", len(today_entries))
 
 with col3:
-    st.metric(
-        "Journal Days",
-        len(set(entry["entry_date"] for entry in entries))
-    )
+
+    if mood_count:
+        most_common_mood = max(
+            mood_count,
+            key=mood_count.get
+        )
+    else:
+        most_common_mood = "Not Available"
+
+    st.metric("😊 Most Used Mood", most_common_mood)
+
 
 st.divider()
 
 
-# -----------------------------------
-# NAVIGATION
-# -----------------------------------
+# ==========================================
+# MAIN TABS
+# ==========================================
 
-write_tab, history_tab, search_tab, ai_tab = st.tabs([
-    "✍️ Write Journal",
-    "📚 Journal History",
-    "🔎 Search Journal",
-    "🤖 Gemini AI"
-])
+write_tab, history_tab, search_tab, ai_tab = st.tabs(
+    [
+        "✍️ Write Journal",
+        "📚 Journal History",
+        "🔎 Search Journal",
+        "🤖 Gemini AI"
+    ]
+)
 
 
-# -----------------------------------
+# ==========================================
 # WRITE JOURNAL
-# -----------------------------------
+# ==========================================
 
 with write_tab:
 
-    st.subheader("Write About Your Day")
+    st.header("✍️ Write Today's Journal")
 
     with st.form("new_journal_form", clear_on_submit=True):
 
-        entry_title = st.text_input(
+        title = st.text_input(
             "Journal Title",
-            placeholder="Example: My Wonderful Day"
-        )
-
-        entry_date = st.date_input(
-            "Date",
-            value=today
-        )
-
-        mood = st.selectbox(
-            "How are you feeling today?",
-            [
-                "😊 Happy",
-                "😢 Sad",
-                "😌 Calm",
-                "😡 Angry",
-                "🤩 Excited",
-                "😴 Tired",
-                "😐 Normal",
-                "❤️ Grateful"
-            ]
+            placeholder="আজকের দিনের শিরোনাম..."
         )
 
         content = st.text_area(
-            "Your Journal",
-            placeholder="Write everything you want to remember...",
-            height=220
+            "What happened today?",
+            placeholder="আজ তোমার দিন কেমন কাটল? এখানে লেখো...",
+            height=200
         )
 
-        save_button = st.form_submit_button(
+        mood = st.selectbox(
+            "How are you feeling?",
+            [
+                "😊 Happy",
+                "😢 Sad",
+                "😡 Angry",
+                "😌 Calm",
+                "😍 Excited",
+                "😴 Tired",
+                "😰 Stressed",
+                "🤔 Confused",
+                "💪 Motivated"
+            ]
+        )
+
+        entry_date = st.date_input(
+            "Journal Date",
+            value=date.today()
+        )
+
+        save_entry = st.form_submit_button(
             "💾 Save Journal",
             use_container_width=True
         )
 
-    if save_button:
+    if save_entry:
 
-        if not entry_title.strip() or not content.strip():
-            st.warning("Please enter both title and journal content.")
+        if not title.strip() or not content.strip():
+
+            st.warning("Journal Title এবং Content লিখতে হবে।")
 
         else:
 
             try:
+
                 add_entry(
                     client,
                     user_id,
-                    entry_title.strip(),
+                    title.strip(),
                     content.strip(),
                     mood,
                     entry_date
                 )
 
-                st.success("Your journal has been saved!")
+                st.success("তোমার Journal সফলভাবে Save হয়েছে!")
                 st.rerun()
 
-            except Exception:
-                st.error("Could not save your journal. Please try again.")
+            except Exception as error:
+
+                show_error(error)
 
 
-# -----------------------------------
-# JOURNAL HISTORY
-# -----------------------------------
+# ==========================================
+# JOURNAL HISTORY AND EDIT / DELETE
+# ==========================================
 
 with history_tab:
 
-    st.subheader("📚 Your Previous Journals")
+    st.header("📚 Your Journal History")
 
     if not entries:
 
-        st.info("You have not written any journal entries yet.")
+        st.info("এখনো কোনো Journal লেখা হয়নি।")
 
     else:
 
         for entry in entries:
 
-            entry_id = entry["id"]
-
             with st.expander(
-                f'{entry["entry_date"]} | {entry["title"]} | {entry["mood"]}'
+                f"{entry.get('mood', '😊')}  "
+                f"{entry.get('title', 'Untitled')}  |  "
+                f"{entry.get('entry_date', '')}"
             ):
 
-                st.write("**Journal Date:**", entry["entry_date"])
-                st.write("**Mood:**", entry["mood"])
+                st.write(entry.get("content", ""))
 
-                st.write(entry["content"])
+                st.caption(
+                    "Created: " +
+                    str(entry.get("created_at", ""))
+                )
 
                 st.divider()
 
-                st.write("### Edit Journal")
+                st.subheader("✏️ Edit Journal")
 
-                with st.form(f"edit_form_{entry_id}"):
+                with st.form(
+                    "edit_form_" + str(entry["id"])
+                ):
 
                     edit_title = st.text_input(
                         "Title",
-                        value=entry["title"],
-                        key=f"title_{entry_id}"
+                        value=entry.get("title", "")
                     )
 
                     edit_content = st.text_area(
                         "Content",
-                        value=entry["content"],
-                        height=150,
-                        key=f"content_{entry_id}"
+                        value=entry.get("content", ""),
+                        height=150
                     )
 
                     mood_options = [
                         "😊 Happy",
                         "😢 Sad",
-                        "😌 Calm",
                         "😡 Angry",
-                        "🤩 Excited",
+                        "😌 Calm",
+                        "😍 Excited",
                         "😴 Tired",
-                        "😐 Normal",
-                        "❤️ Grateful"
+                        "😰 Stressed",
+                        "🤔 Confused",
+                        "💪 Motivated"
                     ]
 
-                    current_mood = entry["mood"]
-
-                    mood_index = (
-                        mood_options.index(current_mood)
-                        if current_mood in mood_options
-                        else 0
+                    current_mood = entry.get(
+                        "mood",
+                        "😊 Happy"
                     )
+
+                    if current_mood not in mood_options:
+                        mood_options.append(current_mood)
 
                     edit_mood = st.selectbox(
                         "Mood",
                         mood_options,
-                        index=mood_index,
-                        key=f"mood_{entry_id}"
+                        index=mood_options.index(current_mood)
                     )
+
+                    try:
+                        current_date = date.fromisoformat(
+                            str(entry.get("entry_date"))
+                        )
+                    except (ValueError, TypeError):
+                        current_date = date.today()
 
                     edit_date = st.date_input(
                         "Date",
-                        value=date.fromisoformat(entry["entry_date"]),
-                        key=f"date_{entry_id}"
+                        value=current_date
                     )
 
-                    update_button = st.form_submit_button(
-                        "Update Journal"
+                    update_submit = st.form_submit_button(
+                        "Update Journal",
+                        use_container_width=True
                     )
 
-                if update_button:
+                if update_submit:
 
                     if not edit_title.strip() or not edit_content.strip():
-                        st.warning("Title and content cannot be empty.")
+
+                        st.warning("Title এবং Content খালি রাখা যাবে না।")
 
                     else:
 
                         try:
+
                             update_entry(
                                 client,
                                 user_id,
-                                entry_id,
+                                entry["id"],
                                 edit_title.strip(),
                                 edit_content.strip(),
                                 edit_mood,
                                 edit_date
                             )
 
-                            st.success("Journal updated successfully!")
+                            st.success("Journal Update হয়েছে!")
                             st.rerun()
 
-                        except Exception:
-                            st.error("Could not update journal.")
+                        except Exception as error:
+
+                            show_error(error)
 
                 if st.button(
-                    "🗑️ Delete Journal",
-                    key=f"delete_{entry_id}"
+                    "🗑️ Delete This Journal",
+                    key="delete_" + str(entry["id"]),
+                    use_container_width=True
                 ):
 
                     try:
+
                         delete_entry(
                             client,
                             user_id,
-                            entry_id
+                            entry["id"]
                         )
 
-                        st.success("Journal deleted.")
+                        st.success("Journal Delete হয়েছে!")
                         st.rerun()
 
-                    except Exception:
-                        st.error("Could not delete journal.")
+                    except Exception as error:
+
+                        show_error(error)
 
 
-# -----------------------------------
+# ==========================================
 # SEARCH JOURNAL
-# -----------------------------------
+# ==========================================
 
 with search_tab:
 
-    st.subheader("🔎 Find Your Old Journals")
+    st.header("🔎 Search Your Journals")
 
     search_text = st.text_input(
-        "Search by title or journal content",
-        placeholder="Type something to search..."
+        "Search by title or content",
+        placeholder="কোনো শব্দ লিখে Search করো..."
     )
 
-    if search_text:
+    if search_text.strip():
 
-        query = search_text.lower()
+        search_results = []
 
-        filtered_entries = [
-            entry for entry in entries
-            if query in entry["title"].lower()
-            or query in entry["content"].lower()
-            or query in entry["mood"].lower()
-            or query in entry["entry_date"].lower()
-        ]
+        for entry in entries:
 
-    else:
-        filtered_entries = entries
+            title_text = entry.get("title", "")
+            content_text = entry.get("content", "")
 
-    st.write(
-        f"Found {len(filtered_entries)} journal entries."
-    )
-
-    if not filtered_entries:
-
-        st.info("No matching journal found.")
-
-    else:
-
-        for entry in filtered_entries:
-
-            with st.expander(
-                f'{entry["entry_date"]} | {entry["title"]}'
+            if (
+                search_text.lower() in title_text.lower()
+                or search_text.lower() in content_text.lower()
             ):
 
-                st.write("**Mood:**", entry["mood"])
-                st.write(entry["content"])
-# -----------------------------------
-# GEMINI AI ASSISTANT
-# -----------------------------------
+                search_results.append(entry)
+
+        st.write(
+            f"Found {len(search_results)} journal(s)."
+        )
+
+        if search_results:
+
+            for entry in search_results:
+
+                with st.expander(
+                    f"{entry.get('mood', '')} "
+                    f"{entry.get('title', 'Untitled')} "
+                    f"| {entry.get('entry_date', '')}"
+                ):
+
+                    st.write(entry.get("content", ""))
+
+        else:
+
+            st.warning("কোনো Journal পাওয়া যায়নি।")
+
+    else:
+
+        st.info("Journal খুঁজতে উপরের Search Box-এ কিছু লেখো।")
+
+
+# ==========================================
+# GEMINI AI
+# ==========================================
 
 with ai_tab:
 
-    st.subheader("🤖 Gemini AI Journal Assistant")
+    st.header("🤖 Gemini AI Journal Assistant")
 
     st.write(
-        "Use Google Gemini AI to improve, summarize "
-        "and understand your journal."
+        "Gemini AI তোমার Journal বুঝতে, সংক্ষেপ করতে "
+        "এবং উন্নত করতে সাহায্য করবে।"
     )
 
-    st.info(
-        "Your journal text will be sent to Google's Gemini API "
-        "only when you click the Generate button."
-    )
-
-    try:
-        gemini_api_key = st.secrets["GEMINI_API_KEY"]
-    except Exception:
-        gemini_api_key = None
+    st.divider()
 
     ai_task = st.selectbox(
-        "Choose an AI Feature",
+        "Choose AI Task",
         [
             "Improve Journal",
             "Summarize Journal",
@@ -623,111 +735,120 @@ with ai_tab:
         ]
     )
 
-    ai_source = st.radio(
+    journal_source = st.radio(
         "Choose Journal Source",
         [
-            "Write new text",
-            "Use saved journal"
+            "Write New Text",
+            "Use Saved Journal"
         ]
     )
 
-    ai_text = ""
+    journal_text = ""
 
-    if ai_source == "Write new text":
+    if journal_source == "Write New Text":
 
-        ai_text = st.text_area(
-            "Enter your journal text",
+        journal_text = st.text_area(
+            "Enter your Journal Text",
             height=200,
-            placeholder="Write something about your day..."
+            placeholder="এখানে তোমার Journal লিখে দাও..."
         )
 
     else:
 
         if entries:
 
-            journal_options = {
-                f'{e["entry_date"]} - {e["title"]}': e
-                for e in entries
-            }
-
-            selected_journal = st.selectbox(
-                "Select a saved journal",
-                list(journal_options.keys())
+            selected_entry = st.selectbox(
+                "Select a Saved Journal",
+                entries,
+                format_func=lambda entry: (
+                    str(entry.get("title", "Untitled"))
+                    + " | "
+                    + str(entry.get("entry_date", ""))
+                )
             )
 
-            ai_text = journal_options[selected_journal]["content"]
-
-            with st.expander("View selected journal"):
-                st.write(ai_text)
+            journal_text = selected_entry.get("content", "")
 
         else:
-            st.warning("You have no saved journals yet.")
+
+            st.info("AI ব্যবহার করার আগে অন্তত একটি Journal Save করো।")
 
     if st.button(
         "✨ Generate with Gemini AI",
         use_container_width=True
     ):
 
-        if not gemini_api_key:
-            st.error(
-                "Gemini API key is missing. "
-                "Add GEMINI_API_KEY in Streamlit Secrets."
-            )
+        if not journal_text.strip():
 
-        elif not ai_text.strip():
-            st.warning("Please enter or select a journal first.")
+            st.warning("প্রথমে Journal Text লিখো অথবা একটি Saved Journal নির্বাচন করো।")
 
         else:
 
             try:
 
-                with st.spinner("Gemini AI is thinking..."):
+                gemini_api_key = st.secrets.get(
+                    "GEMINI_API_KEY",
+                    ""
+                )
 
-                    ai_result = ask_gemini(
-                        gemini_api_key,
-                        ai_task,
-                        ai_text
+                if not gemini_api_key:
+
+                    st.error(
+                        "Gemini API Key পাওয়া যায়নি। "
+                        "Streamlit Cloud Secrets পরীক্ষা করো।"
                     )
 
-                st.session_state["gemini_result"] = ai_result
+                else:
 
-                st.success("AI response generated!")
+                    with st.spinner(
+                        "Gemini AI তোমার Journal বিশ্লেষণ করছে..."
+                    ):
+
+                        ai_result = ask_gemini(
+                            gemini_api_key,
+                            ai_task,
+                            journal_text
+                        )
+
+                    st.success("AI Result Generated!")
+
+                    st.subheader("🤖 Gemini AI Result")
+
+                    st.markdown(ai_result)
+
+                    st.download_button(
+                        label="⬇️ Download AI Result",
+                        data=ai_result,
+                        file_name="gemini_journal_result.txt",
+                        mime="text/plain",
+                        use_container_width=True
+                    )
 
             except Exception as error:
 
-                st.error(
-                    "Gemini AI could not generate a response. "
-                    "Check your API key, model access and quota."
-                )
+                show_error(error)
 
-                st.caption(str(error))
+    st.divider()
 
-    if "gemini_result" in st.session_state:
+    st.caption(
+        "Note: AI-এর দেওয়া Mood Analysis বা Suggestions "
+        "শুধু সাধারণ সহায়তা; এগুলো কোনো পেশাদার পরামর্শ নয়।"
+    )
 
-        st.divider()
 
-        st.subheader("✨ Gemini AI Result")
-
-        st.markdown(st.session_state["gemini_result"])
-
-        st.download_button(
-            "⬇️ Download AI Result",
-            data=st.session_state["gemini_result"],
-            file_name="journal_ai_result.txt",
-            mime="text/plain",
-            use_container_width=True
-        )
-
-        if st.button("Clear AI Result"):
-            del st.session_state["gemini_result"]
-            st.rerun()
-
-# -----------------------------------
+# ==========================================
 # FOOTER
-# -----------------------------------
+# ==========================================
 
 st.divider()
 
-st.caption(
-    "📔 Daily Journal | Your memories, your private space."
+st.markdown(
+    """
+    <div style="text-align:center;">
+        <p>📔 Daily Journal AI</p>
+        <p>Your memories. Your feelings. Your personal space.</p>
+        <p>Powered by Supabase and Google Gemini AI</p>
+    </div>
+    """,
+    unsafe_allow_html=True
 )
