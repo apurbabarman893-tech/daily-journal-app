@@ -81,7 +81,6 @@ if "user" not in st.session_state:
 # SUPABASE CONNECTION
 # -----------------------------------
 
-@st.cache_resource
 def create_supabase_client(url, key):
     return create_client(url, key)
 
