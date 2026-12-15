@@ -7,6 +7,7 @@ from database import (
     add_entry,
     update_entry,
     delete_entry
+from gemini_ai import ask_gemini
 )
 
 from datetime import date, datetime
@@ -340,10 +341,11 @@ st.divider()
 # NAVIGATION
 # -----------------------------------
 
-write_tab, history_tab, search_tab = st.tabs([
+write_tab, history_tab, search_tab, ai_tab = st.tabs([
     "✍️ Write Journal",
     "📚 Journal History",
-    "🔎 Search Journal"
+    "🔎 Search Journal",
+    "🤖 Gemini AI"
 ])
 
 
@@ -587,7 +589,138 @@ with search_tab:
 
                 st.write("**Mood:**", entry["mood"])
                 st.write(entry["content"])
+# -----------------------------------
+# GEMINI AI ASSISTANT
+# -----------------------------------
 
+with ai_tab:
+
+    st.subheader("🤖 Gemini AI Journal Assistant")
+
+    st.write(
+        "Use Google Gemini AI to improve, summarize "
+        "and understand your journal."
+    )
+
+    st.info(
+        "Your journal text will be sent to Google's Gemini API "
+        "only when you click the Generate button."
+    )
+
+    try:
+        gemini_api_key = st.secrets["GEMINI_API_KEY"]
+    except Exception:
+        gemini_api_key = None
+
+    ai_task = st.selectbox(
+        "Choose an AI Feature",
+        [
+            "Improve Journal",
+            "Summarize Journal",
+            "Mood Analysis",
+            "Daily Suggestions",
+            "Journal Title"
+        ]
+    )
+
+    ai_source = st.radio(
+        "Choose Journal Source",
+        [
+            "Write new text",
+            "Use saved journal"
+        ]
+    )
+
+    ai_text = ""
+
+    if ai_source == "Write new text":
+
+        ai_text = st.text_area(
+            "Enter your journal text",
+            height=200,
+            placeholder="Write something about your day..."
+        )
+
+    else:
+
+        if entries:
+
+            journal_options = {
+                f'{e["entry_date"]} - {e["title"]}': e
+                for e in entries
+            }
+
+            selected_journal = st.selectbox(
+                "Select a saved journal",
+                list(journal_options.keys())
+            )
+
+            ai_text = journal_options[selected_journal]["content"]
+
+            with st.expander("View selected journal"):
+                st.write(ai_text)
+
+        else:
+            st.warning("You have no saved journals yet.")
+
+    if st.button(
+        "✨ Generate with Gemini AI",
+        use_container_width=True
+    ):
+
+        if not gemini_api_key:
+            st.error(
+                "Gemini API key is missing. "
+                "Add GEMINI_API_KEY in Streamlit Secrets."
+            )
+
+        elif not ai_text.strip():
+            st.warning("Please enter or select a journal first.")
+
+        else:
+
+            try:
+
+                with st.spinner("Gemini AI is thinking..."):
+
+                    ai_result = ask_gemini(
+                        gemini_api_key,
+                        ai_task,
+                        ai_text
+                    )
+
+                st.session_state["gemini_result"] = ai_result
+
+                st.success("AI response generated!")
+
+            except Exception as error:
+
+                st.error(
+                    "Gemini AI could not generate a response. "
+                    "Check your API key, model access and quota."
+                )
+
+                st.caption(str(error))
+
+    if "gemini_result" in st.session_state:
+
+        st.divider()
+
+        st.subheader("✨ Gemini AI Result")
+
+        st.markdown(st.session_state["gemini_result"])
+
+        st.download_button(
+            "⬇️ Download AI Result",
+            data=st.session_state["gemini_result"],
+            file_name="journal_ai_result.txt",
+            mime="text/plain",
+            use_container_width=True
+        )
+
+        if st.button("Clear AI Result"):
+            del st.session_state["gemini_result"]
+            st.rerun()
 
 # -----------------------------------
 # FOOTER
