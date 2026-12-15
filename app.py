@@ -2,16 +2,17 @@ import streamlit as st
 from supabase import create_client
 
 from auth import register_user, login_user, logout_user
+
 from database import (
     get_entries,
     add_entry,
     update_entry,
     delete_entry
-from gemini_ai import ask_gemini
 )
 
-from datetime import date, datetime
+from gemini_ai import ask_gemini
 
+from datetime import date, datetime
 
 # -----------------------------------
 # PAGE CONFIGURATION
